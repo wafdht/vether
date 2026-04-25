@@ -143,11 +143,12 @@ local AutoDjRunning = false
 local AutoNecroRunning = false
 local TimeScaleRunning = false
 local TimeScaleNoTicketsWarned = false
-local AutoMercenaryRunning = true
-local AutoMilitaryRunning = true
-local SellFarmsRunning = true
-local AutoGatlingRunning = true
-local GatlingExecuted = true
+local AutoMercenaryBaseRunning = false
+local AutoMilitaryBaseRunning = false
+local SellFarmsRunning = false
+local AutoGatlingRunning = false
+local GatlingExecuted = false
+local AutoPremiumRunning = false
 
 local MaxPathDistance = 300 -- default
 local MilMarker = nil
@@ -172,6 +173,7 @@ local DefaultSettings = {
     AutoSkip = false,
     AutoChain = false,
     AutoGatling = false,
+    AutoPremium = false,
     SupportCaravan = false,
     AutoDJ = false,
     AutoNecro = false,
@@ -921,9 +923,33 @@ local function MissionsUIFix()
     end)
 end
 
-local PremiumLoaded = true
+local PremiumLoaded = false
 
 function TDS:Addons()
+    if GameState == "LOBBY" then 
+        return false 
+    end
+    if PremiumLoaded then return true end
+
+    PremiumLoaded = true
+
+    -- Keysystem removed - Premium features are now always available
+    
+    -- Initialize the required tables if they don't exist
+    if not TDS.MultiMode then
+        TDS.MultiMode = {}
+    end
+    if not TDS.Multiplayer then
+        TDS.Multiplayer = {}
+    end
+
+    local OriginalEquip = TDS.Equip
+    TDS.Equip = function(...)
+        if GameState == "GAME" then
+            return OriginalEquip(...)
+        end
+    end
+
     return true
 end
 
@@ -961,10 +987,10 @@ CurrentEquippedTowers = GetEquippedTowers()
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/DuxiiT/auto-strat/refs/heads/main/Sources/UI.lua"))()
 
 local Window = Library:Window({
-    Title = "vortex hub",
-    Desc = "skidded from aether",
+    Title = "Vortex Hub",
+    Desc = "skidded from aether hehe",
     Theme = "Dark",
-    DiscordLink = "https://discord.gg/autostrat",
+    DiscordLink = "https://discord.gg/mQrVxPCwsZ",
     Icon = 100189470230468,
     Config = {
         Keybind = Enum.KeyCode.LeftControl,
@@ -1350,7 +1376,92 @@ local Interactive = Window:Tab({Title = "Interactive", Icon = "mouse-pointer-cli
         end
     })
 
+    Interactive:Section({Title = "Premium"})
+
+    Interactive:Toggle({
+        Title = "Auto Load Premium (In-Game)",
+        Desc = "Automatically loads the key system when you join a match.",
+        Value = Globals.AutoPremium,
+        Callback = function(v)
+            SetSetting("AutoPremium", v)
+        end
+    })
     
+    local UnlockBtn = Interactive:Button({
+        Title = "Unlock Premium Features",
+        Desc = "Required Key System to access Equipper",
+        Callback = function()
+            task.spawn(function()
+                Window:Notify({Title = "ADS", Desc = "Loading Key System...", Time = 3})
+
+                local success = TDS:Addons()
+
+                if success then
+                    Window:Notify({
+                        Title = "ADS",
+                        Desc = "Premium Unlocked! Equipper is now ACTIVE.",
+                        Time = 5,
+                        Type = "normal"
+                    })
+                end
+            end)
+        end
+    })
+
+    Interactive:Textbox({
+        Title = "Equip:",
+        Desc = "",
+        Placeholder = "",
+        Value = "",
+        ClearTextOnFocus = false,
+        Callback = function(text)
+            if text == "" or text == nil then return end
+            task.spawn(function()
+                if not TDS.Equip then
+                    Window:Notify({
+                        Title = "ADS",
+                        Desc = "Waiting for Key System to finish...",
+                        Time = 3,
+                        Type = "normal"
+                    })
+                    repeat 
+                        task.wait(0.5) 
+                    until TDS.Equip
+                end
+
+                local oldLoadout = table.concat(GetEquippedTowers(), ",")
+
+                local success = pcall(function()
+                    TDS:Equip(tostring(text))
+                end)
+
+                if success then
+                    local TowerName = nil
+                    
+                    for _, tower in ipairs(GetEquippedTowers()) do
+                        if tower ~= "None" and not string.find(oldLoadout, tower) then
+                            TowerName = tower
+                            break
+                        end
+                    end
+
+                    if TowerName then
+                        if Globals.__tds_record_equip then
+                            Globals.__tds_record_equip(TowerName)
+                        end
+
+                        Window:Notify({
+                            Title = "ADS",
+                            Desc = "Successfully equipped: " .. TowerName,
+                            Time = 3,
+                            Type = "normal"
+                        })
+                    end
+                end
+            end)
+        end
+    })
+
     Interactive:Section({Title = "Player Statistics"})
     
     local CoinsLabel = Interactive:Label({Title = "Coins: 0", Desc = ""})
@@ -1824,7 +1935,7 @@ Window:Line()
 local Strategies = Window:Tab({Title = "Strategies", Icon = "clipboard-list"}) do
     Strategies:Section({Title = "Information"})
     Strategies:Label({
-        Title = "Strategies are available on our discord server at discord.gg/aetherhub", 
+        Title = "Strategies are available on our discord server at discord.gg/aetherhub, but you can join us skids in discord.gg/mQrVxPCwsZ", 
         Desc = ""
     })
 
@@ -2886,7 +2997,7 @@ function TDS:Mode(difficulty)
     end
 
     if difficulty == "Trial" then
-        local Elevators = workspace:WaitForChild("TrialElevators")
+        local Elevators = workspace:WaitForChild("Elevators")
         local Network = ReplicatedStorage:WaitForChild("Network")
         
         if Elevators and Network then
@@ -2894,7 +3005,7 @@ function TDS:Mode(difficulty)
             
             repeat
                 for _, v in pairs(Elevators:GetChildren()) do
-                    if v.Name:match("Elevator") then
+                    if v.Name:match("Trial") or v.Name:match("Event") then
                         targetElevator = v
                         break
                     end
@@ -3135,7 +3246,11 @@ end
 
 function TDS:Place(TName, px, py, pz, ...)
     local args = {...}
+    local stack = false
 
+    if args[#args] == "stack" or args[#args] == true then
+        py = py+25
+    end
     if GameState ~= "GAME" then
         return false 
     end
@@ -3327,12 +3442,39 @@ local function StartAutoGatling()
                 GatlingExecuted = false 
             end
             task.wait(1)
-            end
-        
+        end
         AutoGatlingRunning = false
     end)
 end
- 
+
+local function StartAutoPremium()
+    if AutoPremiumRunning or not Globals.AutoPremium then return end
+
+    AutoPremiumRunning = true
+
+    task.spawn(function()
+        if GameState == "GAME" and not PremiumLoaded then
+            Window:Notify({
+                Title = "ADS",
+                Desc = "Loading Key System...",
+                Time = 3,
+                Type = "normal"
+            })
+            
+            local success = TDS:Addons()
+            
+            if success then
+                Window:Notify({
+                    Title = "ADS",
+                    Desc = "Premium Unlocked!",
+                    Time = 3,
+                    Type = "normal"
+                })
+            end
+        end
+    end)
+end
+
 local function StartAutoPickups()
     if AutoPickupsRunning or not Globals.AutoPickups then return end
     AutoPickupsRunning = true
@@ -3961,6 +4103,10 @@ task.spawn(function()
 
         if Globals.AutoGatling and not AutoGatlingRunning then
             StartAutoGatling()
+        end
+
+        if Globals.AutoPremium and not AutoPremiumRunning then
+            StartAutoPremium()
         end
 
         task.wait(1)
